@@ -1,48 +1,359 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Робобильярд · Табло</title>
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Робобильярд · Табло</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#101918;color:#f3f4ed;font-family:Inter,Arial,sans-serif}main{max-width:1550px;height:100svh;min-height:380px;margin:auto;padding:1.6vh 3vw;display:flex;flex-direction:column;gap:1.4vh}header,.actions,.buttons{display:flex;align-items:center;gap:12px}header{justify-content:space-between}h1{font-size:clamp(18px,2.1vw,34px);margin:0;letter-spacing:-.04em}button{background:#233331;color:inherit;border:1px solid #51615d;border-radius:7px;padding:9px 15px;font:inherit;cursor:pointer}button:hover{background:#374c47}button:disabled{opacity:.5}.feed{position:relative;background:#060c0b;flex:1;min-height:75px;overflow:hidden;border-radius:9px}.feed img{width:100%;height:100%;object-fit:contain;display:block}.feed span{position:absolute;inset:0;display:grid;place-items:center;color:#c7cfca}.score{display:grid;grid-template-columns:1fr 1fr 1fr;border-top:1px solid #53665e;padding-top:1.5vh}.cell{text-align:center}.cell+.cell{border-left:1px solid #465650}.number{font-size:min(12vh,11vw);font-weight:750;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.045em}.label{font-size:clamp(14px,1.7vw,25px);margin-bottom:.6vh}.orange{color:#ffad67}.clock{color:#b6e7c8}.buttons,.actions{justify-content:center;margin-top:.8vh;flex-wrap:wrap}.buttons button{min-width:48px}.start{background:#b6e7c8;color:#13271a}.actions{margin:0}a{color:#c2ded0}[hidden]{display:none!important}.feed img:not([src]){visibility:hidden}
-</style><main><header><h1>Робобильярд</h1><button id="full">На весь экран</button></header>
-<div class="feed"><img id="video" alt="Игровое поле"><span id="notice">Ожидание старта</span></div>
-<section class="score"><div class="cell"><div class="label">Белые</div><div id="white" class="number">0</div><div class="buttons controls" hidden><button data-act="white-" aria-label="Убрать очко белым">−</button><button data-act="white+" aria-label="Добавить очко белым">+</button></div></div>
-<div class="cell clock"><div class="label" id="phase">Время раунда</div><div id="clock" class="number">01:00</div><div class="buttons controls" hidden><button class="start" id="start" data-act="start">Старт</button></div></div>
-<div class="cell orange"><div class="label">Оранжевые</div><div id="orange" class="number">0</div><div class="buttons controls" hidden><button data-act="orange-" aria-label="Убрать очко оранжевым">−</button><button data-act="orange+" aria-label="Добавить очко оранжевым">+</button></div></div></section>
-<div class="actions controls" hidden><span id="auto" role="status"></span><button data-act="extra">Доп. время · 30 с</button><button data-act="reset">Новый матч</button></div></main>
+@font-face{font-family:"Gilroy Display";src:local("Gilroy ExtraBold"),local("Gilroy-ExtraBold");font-weight:800}
+:root{color-scheme:dark;--bg:#101714;--panel:#1a2520;--line:#35453b;--text:#f4f5ef;--muted:#bac8bf;--green:#bde9a7;--orange:#ffae72}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif}
+main{max-width:1500px;min-height:100svh;margin:auto;padding:clamp(12px,2vw,32px);display:grid;gap:clamp(10px,1.4vw,20px);grid-template-rows:auto auto minmax(170px,1fr) auto}
+header,.toolbar,.controls-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between}
+h1{margin:0;font-size:clamp(20px,2.5vw,36px);letter-spacing:-.04em}
+button{border:1px solid var(--line);background:var(--panel);color:inherit;border-radius:9px;min-height:44px;padding:8px 14px;font:inherit;font-weight:650;cursor:pointer}
+button:hover:enabled{border-color:var(--green)}
+button:focus-visible{outline:3px solid var(--green);outline-offset:3px}
+button:disabled{opacity:.53;cursor:default}
+.primary{background:var(--green);color:#182418;min-width:110px}
+.score{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1fr);gap:clamp(5px,1.25vw,16px)}
+.cell{text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:clamp(8px,1.6vw,22px) 3px}
+.label{color:var(--muted);font-size:clamp(12px,1.7vw,22px)}
+.team-label{color:inherit;overflow-wrap:anywhere}
+.number{margin:.07em 0;font-family:"Gilroy Display",ui-monospace,"SFMono-Regular",Consolas,monospace;font-size:clamp(32px,9vw,130px);font-weight:800;line-height:1;font-variant-numeric:tabular-nums;font-kerning:none}
+.clock-value{display:grid;grid-template-columns:2ch .42em 2ch;justify-content:center;align-items:center;font-size:clamp(24px,7.5vw,96px)}
+.clock-separator{display:grid;justify-items:center;align-content:center;gap:.13em;height:1em}
+.clock-separator::before,.clock-separator::after{content:"";width:.09em;height:.09em;border-radius:50%;background:currentColor}
+.clock{color:var(--green)}.orange{color:var(--orange)}
+.clock[data-urgent="true"]{color:#ff897c}
+.controls-row{justify-content:center;padding-top:5px}
+.controls-row button{min-width:44px}
+.match-layout{display:grid;gap:clamp(10px,1.4vw,20px);align-items:start;min-width:0}
+.feed{position:relative;display:grid;place-items:center;aspect-ratio:16/9;min-width:0;overflow:hidden;background:#080e0b;border:1px solid var(--line);border-radius:14px}
+.feed img{position:absolute;width:100%;height:100%;object-fit:contain;object-position:left center}
+.match-info{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:clamp(14px,2vw,26px);overflow-wrap:anywhere}
+.match-info h2{margin:0;font-size:clamp(20px,2vw,28px);letter-spacing:-.025em}
+.match-info dl{margin:14px 0 0}
+.match-info dl div{border-top:1px solid var(--line);padding:12px 0}
+.match-info dl div:last-child{padding-bottom:0}
+.match-info dt{color:var(--muted);font-size:.875rem}
+.match-info dd{margin:4px 0 0;font-size:1.125rem;font-weight:700}
+.team-editor{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px 12px;margin-top:12px}
+.team-editor label{display:grid;gap:4px;font-size:.875rem;min-width:0}
+.team-editor input{width:100%;min-height:40px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:inherit;font:inherit}
+.team-editor input::placeholder{color:inherit;opacity:.72}
+.team-editor input:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.team-editor button{grid-column:1/-1;justify-self:start}
+.events{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+.events h3{margin:0;font-size:1rem}
+.events p{margin:8px 0 0;color:var(--muted);font-size:.875rem}
+.events ol{list-style:none;padding:0;margin:6px 0 0;max-height:9rem;overflow:auto}
+.events li{display:grid;grid-template-columns:3.1rem minmax(0,1fr);gap:8px;padding:5px 0;font-size:.875rem}
+.events time{color:var(--muted);font-variant-numeric:tabular-nums}
+.notice{padding:16px;text-align:center;color:var(--muted)}
+.toolbar{justify-content:space-between}
+.status{flex:1;min-width:min(100%,220px);color:var(--muted)}
+.status strong{display:block;color:var(--text)}
+.status p{margin:.2rem 0 0;font-size:.875rem}
+.error{color:#ffaba0}
+[hidden]{display:none!important}
+@media(max-width:540px){.toolbar{justify-content:flex-start}.status{flex-basis:100%}.primary{min-width:0}.number{font-size:clamp(30px,10vw,56px)}.clock-value{font-size:clamp(22px,8vw,42px)}}
+@media(min-width:721px){
+  main{height:100svh;min-height:650px}
+  .number{font-size:clamp(48px,11vh,120px)}
+  .clock-value{font-size:clamp(36px,min(8vw,10.5vh),108px)}
+  .match-layout{container-type:size;grid-template-columns:auto minmax(0,1fr)}
+  .feed{width:min(calc(100cqw - 240px),177.77cqh)}
+}
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Робобильярд</h1><button id="full" hidden>На весь экран</button></header>
+  <section class="score" aria-label="Счёт матча">
+    <div class="cell">
+      <div id="white-label" class="label team-label">Белые</div><div id="white" class="number">0</div>
+      <div class="controls-row judge" hidden>
+        <button data-act="white-" aria-label="Убрать очко белым">−</button>
+        <button data-act="white+" aria-label="Добавить очко белым">+</button>
+      </div>
+    </div>
+    <div id="timer" class="cell clock">
+      <div class="label" id="phase">До старта</div>
+      <div id="clock" class="number clock-value" role="timer" aria-label="01:00">
+        <span id="minutes" aria-hidden="true">01</span>
+        <span class="clock-separator" aria-hidden="true"></span>
+        <span id="seconds" aria-hidden="true">00</span>
+      </div>
+      <div class="controls-row judge" hidden><button class="primary" id="start" data-act="start">Старт</button></div>
+    </div>
+    <div class="cell orange">
+      <div id="orange-label" class="label team-label">Оранжевые</div><div id="orange" class="number">0</div>
+      <div class="controls-row judge" hidden>
+        <button data-act="orange-" aria-label="Убрать очко оранжевым">−</button>
+        <button data-act="orange+" aria-label="Добавить очко оранжевым">+</button>
+      </div>
+    </div>
+  </section>
+  <div class="match-layout">
+    <div class="feed"><img id="video" alt="Игровое поле" hidden><span class="notice" id="notice">Видео появится после старта</span></div>
+    <aside class="match-info" aria-label="Команды и этап турнира">
+      <h2 id="stage">Матч</h2>
+      <dl id="projector-teams">
+        <div><dt id="white-color" hidden>Белые</dt><dd id="white-team">Белые</dd></div>
+        <div><dt id="orange-color" hidden>Оранжевые</dt><dd id="orange-team" class="orange">Оранжевые</dd></div>
+      </dl>
+      <form id="team-editor" class="team-editor judge" aria-label="Названия команд" hidden>
+        <label>Белые
+          <input id="white-name" name="white_team" type="text" maxlength="48" autocomplete="off" placeholder="Белые">
+        </label>
+        <label class="orange">Оранжевые
+          <input id="orange-name" name="orange_team" type="text" maxlength="48" autocomplete="off" placeholder="Оранжевые">
+        </label>
+        <button id="save-teams" type="submit">Сохранить названия</button>
+      </form>
+      <section class="events judge" hidden aria-labelledby="events-heading">
+        <h3 id="events-heading">Последние события</h3>
+        <p id="events-empty">Пока без изменений счёта</p>
+        <ol id="event-list" hidden></ol>
+      </section>
+    </aside>
+  </div>
+  <footer class="toolbar judge" hidden>
+    <div class="status" role="status">
+      <strong id="auto">Ожидание старта</strong>
+      <p id="field-count" hidden></p>
+      <p id="field-mismatch" class="error" hidden></p>
+      <p id="error" class="error" hidden></p>
+    </div>
+    <button data-act="extra">Доп. время · 30 с</button>
+    <button data-act="reset">Новый матч</button>
+  </footer>
+</main>
 <script>
-const el=id=>document.getElementById(id), judge=location.pathname==='/judge';
-document.querySelectorAll('.controls').forEach(x=>x.hidden=!judge);
-el('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
-document.onfullscreenchange=()=>el('full').textContent=document.fullscreenElement?'Свернуть':'На весь экран';
-let captureStarted=false;
-async function sync(){
- try{
-  const r=await fetch('/state');if(!r.ok)throw Error();const s=await r.json();
-  captureStarted=s.capture_started;
-  const goal=s.last_goal;
-  const detail=goal?' · '+(goal.team==='white'?'Белые':'Оранжевые')+', лунка '+goal.pocket:'';
-  el('auto').textContent=!captureStarted?'':s.pockets_ready?'Автосчёт'+detail:'Поиск четырёх лунок · доступен ручной счёт';
-  el('white').textContent=s.white;el('orange').textContent=s.orange;
-  el('clock').textContent=[Math.floor(s.seconds/60),s.seconds%60].map(x=>String(x).padStart(2,'0')).join(':');
-  el('phase').textContent=s.seconds===0?'Время вышло':s.running?'Идёт раунд':'Время раунда';
-  el('start').dataset.act=s.running?'pause':'start';el('start').textContent=s.running?'Пауза':'Старт';el('start').disabled=s.seconds===0;
- }catch{el('phase').textContent='Связь с табло потеряна'}
- setTimeout(sync,250)
-}
-document.querySelectorAll('[data-act]').forEach(b=>b.onclick=async()=>{
- const act=b.dataset.act;
- if(act==='reset'&&!confirm('Начать новый матч и обнулить счёт?'))return;
- if(act==='extra'&&!confirm('Установить 30 секунд и сохранить счёт?'))return;
- try{const r=await fetch('/action',{method:'POST',headers:{'X-Referee':'1'},body:act});if(!r.ok)throw Error()}catch{alert('Команда не подтверждена. Проверьте табло.')}
+const el = id => document.getElementById(id);
+const judge = location.pathname === '/judge';
+const buttons = [...document.querySelectorAll('[data-act]')];
+document.querySelectorAll('.judge').forEach(element => element.hidden = !judge);
+el('projector-teams').hidden = judge;
+
+el('full').hidden = !document.fullscreenEnabled;
+el('full').onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch {
+    el('full').hidden = true;
+  }
+};
+document.addEventListener('fullscreenchange', () => {
+  el('full').textContent = document.fullscreenElement ? 'Выйти из полного экрана' : 'На весь экран';
 });
-async function picture(){
- if(!captureStarted){
-  el('video').hidden=true;el('notice').hidden=false;el('notice').textContent='Ожидание старта';
-  setTimeout(picture,250);return
- }
- let delay=65;
- try{const r=await fetch('/frame.jpg');if(!r.ok)throw Error();
- const url=URL.createObjectURL(await r.blob()),old=el('video').src;el('video').src=url;if(old)URL.revokeObjectURL(old);el('notice').hidden=true;el('video').hidden=false;
- }catch{el('video').hidden=true;el('notice').hidden=false;el('notice').textContent='Нет сигнала камеры';delay=1000}
- setTimeout(picture,delay)
+
+let state = null;
+let pending = false;
+let revision = 0;
+let eventSignature;
+let namesEdited = false;
+const nameInputs = [el('white-name'), el('orange-name')];
+
+function setText(id, value) {
+  if (el(id).textContent !== value) el(id).textContent = value;
 }
-sync();picture()
-</script></html>
+
+function formatTime(seconds) {
+  return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+}
+
+function renderEvents(events, whiteTeam, orangeTeam) {
+  const signature = JSON.stringify([events, whiteTeam, orangeTeam]);
+  if (signature === eventSignature) return;
+  eventSignature = signature;
+  el('events-empty').hidden = events.length > 0;
+  el('event-list').hidden = events.length === 0;
+  el('event-list').replaceChildren(...events.map(event => {
+    const row = document.createElement('li');
+    const timestamp = document.createElement('time');
+    timestamp.textContent = formatTime(event.seconds);
+    const description = document.createElement('span');
+    const team = event.team === 'white' ? whiteTeam : orangeTeam;
+    const points = event.delta > 0 ? '+1' : '−1';
+    const source = event.pocket === null ? 'ручная коррекция' : `лунка № ${event.pocket}`;
+    description.textContent = `${team} ${points} · ${source}`;
+    row.append(timestamp, description);
+    return row;
+  }));
+}
+
+function renderFieldBalance(balance) {
+  const rows = [['white', 'Белые'], ['orange', 'Оранжевые']]
+    .filter(([team]) => balance?.[team])
+    .map(([team, label]) => ({label, ...balance[team]}));
+  el('field-count').hidden = !rows.length;
+  setText('field-count', rows.map(row =>
+    `${row.label} на поле ${row.detected} из ${row.expected}`).join(' · '));
+  const mismatch = rows.filter(row => row.mismatch).map(row => row.label.toLowerCase());
+  el('field-mismatch').hidden = !mismatch.length;
+  setText('field-mismatch', mismatch.length ? `Расхождение со счётом · ${mismatch.join(', ')}` : '');
+}
+
+function render() {
+  buttons.forEach(button => button.disabled = pending || !state);
+  if (judge) {
+    renderFieldBalance(state?.field_balance);
+    el('save-teams').disabled = pending || !state || !namesEdited;
+    for (const input of nameInputs) {
+      input.disabled = pending;
+      if (state && !namesEdited && input.value !== state[input.name]) input.value = state[input.name];
+    }
+  }
+  if (!state) {
+    setText('phase', 'Нет связи');
+    setText('auto', 'Нет связи с табло');
+    return;
+  }
+
+  const {white, orange, seconds, running, started, camera, pockets_ready, capture_started} = state;
+  const whiteTeam = state.white_team || 'Белые';
+  const orangeTeam = state.orange_team || 'Оранжевые';
+  setText('stage', state.stage || 'Матч');
+  el('white-color').hidden = !state.white_team;
+  el('orange-color').hidden = !state.orange_team;
+  setText('white-label', whiteTeam);
+  setText('orange-label', orangeTeam);
+  setText('white-team', whiteTeam);
+  setText('orange-team', orangeTeam);
+  setText('white', String(white));
+  setText('orange', String(orange));
+  const time = formatTime(seconds);
+  const [minutes, secondsText] = time.split(':');
+  setText('minutes', minutes);
+  setText('seconds', secondsText);
+  if (el('clock').getAttribute('aria-label') !== time) el('clock').setAttribute('aria-label', time);
+  setText('phase', seconds === 0 ? 'Время вышло' : running ? 'Идёт раунд' : started ? 'Пауза' : 'До старта');
+  el('timer').dataset.urgent = running && seconds <= 10;
+  el('start').dataset.act = running ? 'pause' : 'start';
+  setText('start', running ? 'Пауза' : started && seconds > 0 ? 'Продолжить' : 'Старт');
+  el('start').disabled ||= seconds === 0;
+  document.querySelector('[data-act="white-"]').disabled ||= white === 0;
+  document.querySelector('[data-act="orange-"]').disabled ||= orange === 0;
+
+  let automatic = 'Ожидание старта';
+  if (capture_started) {
+    if (!camera) automatic = 'Нет видео · доступен ручной счёт';
+    else if (!pockets_ready) automatic = 'Поиск лунок · доступен ручной счёт';
+    else automatic = running ? 'Автосчёт активен' : 'Автосчёт готов';
+  }
+  setText('auto', automatic);
+  if (judge) renderEvents(state.events || [], whiteTeam, orangeTeam);
+}
+
+async function refresh() {
+  const requestRevision = revision;
+  const response = await fetch(judge ? '/state?view=judge' : '/state', {signal: AbortSignal.timeout(2500)});
+  if (!response.ok) throw new Error();
+  const nextState = await response.json();
+  if (requestRevision !== revision) return;
+  state = nextState;
+  render();
+}
+
+async function sync() {
+  if (!pending) {
+    const requestRevision = revision;
+    try {
+      await refresh();
+    } catch {
+      if (requestRevision === revision) {
+        state = null;
+        render();
+      }
+    }
+  }
+  setTimeout(sync, 250);
+}
+
+async function updateRefereeState(path, body, errorMessage) {
+  if (!state || pending) return;
+  pending = true;
+  revision += 1;
+  el('error').hidden = true;
+  render();
+  try {
+    const response = await fetch(path, {
+      method: 'POST', headers: {'X-Referee': '1'}, body, signal: AbortSignal.timeout(2500)
+    });
+    if (!response.ok) throw new Error();
+    await refresh();
+    return true;
+  } catch {
+    setText('error', errorMessage);
+    el('error').hidden = false;
+  } finally {
+    pending = false;
+    render();
+  }
+}
+
+buttons.forEach(button => button.onclick = async () => {
+  if (!state || pending) return;
+  const action = button.dataset.act;
+  if (action === 'reset' && !confirm('Начать новый матч и обнулить счёт?')) return;
+  if (action === 'extra' && !confirm('Установить 30 секунд и сохранить счёт?')) return;
+  await updateRefereeState('/action', action, 'Не удалось подтвердить действие. Проверьте текущее состояние табло.');
+});
+
+if (judge) {
+  el('team-editor').oninput = () => {
+    namesEdited = true;
+    render();
+  };
+  el('team-editor').onsubmit = async event => {
+    event.preventDefault();
+    if (!namesEdited) return;
+    const names = Object.fromEntries(nameInputs.map(input => [input.name, input.value.trim()]));
+    if (await updateRefereeState('/teams', JSON.stringify(names), 'Не удалось сохранить названия команд.')) {
+      namesEdited = false;
+      render();
+    }
+  };
+}
+
+let frameUrl;
+function showNotice(message) {
+  el('video').hidden = true;
+  el('notice').hidden = false;
+  setText('notice', message);
+}
+
+async function picture() {
+  if (!state?.camera) {
+    showNotice(!state ? 'Нет связи с табло' : state.capture_started ? 'Ожидание видеосигнала' : 'Видео появится после старта');
+    setTimeout(picture, 250);
+    return;
+  }
+  const started = performance.now();
+  try {
+    const response = await fetch('/frame.jpg', {signal: AbortSignal.timeout(2500)});
+    if (!response.ok) throw new Error();
+    const url = URL.createObjectURL(await response.blob());
+    el('video').src = url;
+    if (frameUrl) URL.revokeObjectURL(frameUrl);
+    frameUrl = url;
+    el('video').hidden = false;
+    el('notice').hidden = true;
+    setTimeout(picture, Math.max(0, 33 - (performance.now() - started)));
+  } catch {
+    showNotice('Ожидание видеосигнала');
+    setTimeout(picture, 500);
+  }
+}
+
+render();
+sync();
+picture();
+</script>
+</body>
+</html>

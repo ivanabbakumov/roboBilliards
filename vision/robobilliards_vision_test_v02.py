@@ -57,16 +57,30 @@ DEFAULTS = {
     "max_radius": 24,
     "min_mask_percent": 60,
 }
+DETECTION_CONTROLS = {
+    "white_max_s": ("White max saturation", 255),
+    "white_min_v": ("White min brightness", 255),
+    "hough_param2": ("Hough sensitivity (lower = more)", 60),
+    "min_radius": ("Minimum ball radius", 35),
+    "max_radius": ("Maximum ball radius", 60),
+    "min_mask_percent": ("Minimum mask coverage %", 100),
+}
 
 # Display is scaled down so a 1920x1080 frame fits on a MacBook screen.
 DISPLAY_MAX_WIDTH = 1280
 DISPLAY_MAX_HEIGHT = 720
+ORANGE_EDGE_DIRECTIONS = np.column_stack((
+    np.cos(np.arange(32) * np.pi / 16),
+    np.sin(np.arange(32) * np.pi / 16),
+))
 
 
 # ---------------------------------------------------------------------------
 # Calibration state
 # ---------------------------------------------------------------------------
 field_points: list[tuple[int, int]] = []
+pocket_calibration: dict = {}
+detection_settings = DEFAULTS.copy()
 calibration_clicks: list[tuple[int, int]] = []
 calibration_mode = False
 display_scale = 1.0
@@ -78,9 +92,22 @@ def noop(_value: int) -> None:
     """OpenCV trackbar callback placeholder."""
 
 
+def configured_detection_settings(data: dict) -> dict[str, int]:
+    settings = DEFAULTS.copy()
+    overrides = data.get("detection", {})
+    if isinstance(overrides, dict):
+        for key, (_, maximum) in DETECTION_CONTROLS.items():
+            value = overrides.get(key)
+            if type(value) is int and 0 <= value <= maximum:
+                settings[key] = value
+    return settings
+
+
 def load_config() -> None:
     """Load the previously selected playable-area polygon, if it exists."""
-    global field_points
+    global field_points, detection_settings, pocket_calibration
+    detection_settings = DEFAULTS.copy()
+    pocket_calibration = {}
     if not os.path.exists(CONFIG_FILE):
         field_points = []
         return
@@ -88,13 +115,15 @@ def load_config() -> None:
     try:
         with open(CONFIG_FILE, "r", encoding="utf-8") as file:
             data = json.load(file)
+        detection_settings = configured_detection_settings(data)
         points = data.get("field_polygon", [])
         if len(points) == 4:
             field_points = [(int(point[0]), int(point[1])) for point in points]
+            pocket_calibration = data
             print(f"Калибровка игрового поля загружена из {CONFIG_FILE}.")
         else:
             field_points = []
-    except (OSError, ValueError, TypeError, KeyError) as error:
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         print(f"Не удалось прочитать {CONFIG_FILE}: {error}")
         field_points = []
 
@@ -106,6 +135,15 @@ def save_config(frame_width: int, frame_height: int) -> None:
         "frame_height": frame_height,
         "field_polygon": [[x, y] for x, y in field_points],
     }
+    overrides = {key: value for key, value in detection_settings.items() if value != DEFAULTS[key]}
+    if overrides:
+        data["detection"] = overrides
+    if ("pockets" in pocket_calibration and
+            (pocket_calibration.get("frame_width"), pocket_calibration.get("frame_height")) ==
+            (frame_width, frame_height)):
+        data["pockets"] = pocket_calibration["pockets"]
+    if "orange_robot_detail" in pocket_calibration:
+        data["orange_robot_detail"] = pocket_calibration["orange_robot_detail"]
     with open(CONFIG_FILE, "w", encoding="utf-8") as file:
         json.dump(data, file, ensure_ascii=False, indent=2)
     print(f"Калибровка сохранена в {CONFIG_FILE}.")
@@ -137,6 +175,7 @@ def mouse_callback(event: int, x: int, y: int, _flags: int, _userdata: Any) -> N
     print(f"Точка {len(calibration_clicks)}/4: ({frame_x}, {frame_y})")
 
     if len(calibration_clicks) == 4:
+        pocket_calibration.pop("pockets", None)
         field_points = calibration_clicks.copy()
         calibration_mode = False
         if current_frame_width > 0 and current_frame_height > 0:
@@ -148,28 +187,15 @@ def create_trackbars() -> None:
     cv2.namedWindow(SETTINGS_WINDOW_NAME, cv2.WINDOW_NORMAL)
     cv2.resizeWindow(SETTINGS_WINDOW_NAME, 440, 360)
 
-    trackbars = [
-        ("White max saturation", "white_max_s", 255),
-        ("White min brightness", "white_min_v", 255),
-        ("Hough sensitivity (lower = more)", "hough_param2", 60),
-        ("Minimum ball radius", "min_radius", 35),
-        ("Maximum ball radius", "max_radius", 60),
-        ("Minimum mask coverage %", "min_mask_percent", 100),
-    ]
-    for label, key, maximum in trackbars:
-        cv2.createTrackbar(label, SETTINGS_WINDOW_NAME, DEFAULTS[key], maximum, noop)
+    for key, (label, maximum) in DETECTION_CONTROLS.items():
+        cv2.createTrackbar(label, SETTINGS_WINDOW_NAME, detection_settings[key], maximum, noop)
 
 
 def get_settings() -> dict[str, int]:
-    labels = {
-        "white_max_s": "White max saturation",
-        "white_min_v": "White min brightness",
-        "hough_param2": "Hough sensitivity (lower = more)",
-        "min_radius": "Minimum ball radius",
-        "max_radius": "Maximum ball radius",
-        "min_mask_percent": "Minimum mask coverage %",
+    return {
+        key: cv2.getTrackbarPos(label, SETTINGS_WINDOW_NAME)
+        for key, (label, _) in DETECTION_CONTROLS.items()
     }
-    return {key: cv2.getTrackbarPos(label, SETTINGS_WINDOW_NAME) for key, label in labels.items()}
 
 
 def circle_mask_coverage(mask: np.ndarray, x: int, y: int, radius: int) -> float:
@@ -190,6 +216,24 @@ def circle_mask_coverage(mask: np.ndarray, x: int, y: int, radius: int) -> float
         return 0.0
     white_area = cv2.countNonZero(cv2.bitwise_and(local_mask, circle))
     return white_area / float(circle_area)
+
+
+def orange_circle_edge(mask, x, y, radius):
+    """Look for an orange-to-background transition around the proposed rim."""
+    center = np.array([x, y])
+    inner, outer = np.rint(
+        center + radius * np.array([.80, 1.10])[:, None, None] * ORANGE_EDGE_DIRECTIONS
+    ).astype(int)
+    height, width = mask.shape
+    inner_x, inner_y = inner.T
+    outer_x, outer_y = outer.T
+    valid = ((outer_x >= 0) & (outer_x < width) & (outer_y >= 0) & (outer_y < height)
+             & (inner_x >= 0) & (inner_x < width) & (inner_y >= 0) & (inner_y < height))
+    sample_count = np.count_nonzero(valid)
+    if sample_count < 20:
+        return False
+    edge = (mask[inner_y[valid], inner_x[valid]] != 0) & (mask[outer_y[valid], outer_x[valid]] == 0)
+    return np.count_nonzero(edge) >= .60 * sample_count
 
 
 def add_candidate(
@@ -267,16 +311,44 @@ def detect_balls(frame, field_mask, settings):
         minRadius=min_radius,
         maxRadius=max_radius,
     )
-    def detect(mask):
+    def detect(mask, *, orange_shape=False):
         return detect_mask(cv2.bitwise_and(mask, field_mask), field_mask, settings,
-                           min_radius, max_radius, hough)
+                           min_radius, max_radius, hough, orange_shape=orange_shape)
 
     white_balls, white_mask = detect(white)
-    orange_balls, orange_mask = detect(orange)
+    orange_balls, orange_mask = detect(orange, orange_shape=True)
     return white_balls, white_mask, orange_balls, orange_mask
 
 
-def detect_mask(mask, field_mask, settings, min_radius, max_radius, hough):
+def detect_balls_on_field(frame, field_mask, settings):
+    """Run ball detection at native resolution and return full-frame coordinates."""
+    if len(field_points) != 4:
+        white, _, orange, _ = detect_balls(frame, field_mask, settings)
+        return white, orange
+
+    polygon = np.asarray(field_points, dtype=np.int32)
+    x, y, width, height = cv2.boundingRect(polygon)
+    frame_height, frame_width = frame.shape[:2]
+    max_radius = max(6, settings["min_radius"] + 1, settings["max_radius"])
+    padding = 2 * max_radius + 4
+    # Align the crop origin to a multiple of the Hough cell size (dp=1.2).
+    left = max(0, (x - padding) // 6 * 6)
+    top = max(0, (y - padding) // 6 * 6)
+    right = min(frame_width, x + width + padding)
+    bottom = min(frame_height, y + height + padding)
+    if left >= right or top >= bottom:
+        white, _, orange, _ = detect_balls(frame, field_mask, settings)
+        return white, orange
+
+    region = np.s_[top:bottom, left:right]
+    white, _, orange, _ = detect_balls(frame[region], field_mask[region], settings)
+    for ball in white + orange:
+        ball["x"] += left
+        ball["y"] += top
+    return white, orange
+
+
+def detect_mask(mask, field_mask, settings, min_radius, max_radius, hough, *, orange_shape=False):
     # Remove isolated speckles while preserving a ping-pong ball's round shape.
     kernel_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
     kernel_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
@@ -311,6 +383,9 @@ def detect_mask(mask, field_mask, settings, min_radius, max_radius, hough):
         if circularity < 0.42:
             continue
 
+        disk_fill = area / (np.pi * radius_value**2)
+        if orange_shape and (circularity < .62 or not .72 <= aspect <= 1.38 or disk_fill < .69):
+            continue
         score = min(1.0, 0.55 * circularity + 0.45 * min(1.0, area / (np.pi * radius * radius)))
         add_candidate(
             candidates, int(round(center_x)), int(round(center_y)), radius,
@@ -323,6 +398,8 @@ def detect_mask(mask, field_mask, settings, min_radius, max_radius, hough):
         for circle in np.round(hough[0]).astype(int):
             x, y, radius = map(int, circle)
             coverage = circle_mask_coverage(mask, x, y, radius)
+            if orange_shape and (coverage < min_mask_percent / 100 or not orange_circle_edge(mask, x, y, radius)):
+                continue
             score = min(1.0, 0.35 + coverage)
             add_candidate(
                 candidates, x, y, radius, "hough", score,
@@ -362,11 +439,25 @@ def find_robot_card(frame, detector):
     return None
 
 
-def outside_card(balls, card):
+def outside_card(balls, card, *, orange_robot_detail=None):
     if card is None:
         return balls
-    return [ball for ball in balls if cv2.pointPolygonTest(
+    outside = [ball for ball in balls if cv2.pointPolygonTest(
         card, (float(ball["x"]), float(ball["y"])), False) < 0]
+    if not outside or orange_robot_detail is None:
+        return outside
+    try:
+        u, v, radius = (float(value) for value in orange_robot_detail)
+    except (ValueError, TypeError):
+        return outside
+    if not np.isfinite([u, v, radius]).all() or radius <= 0:
+        return outside
+    # The detail is calibrated in card widths, using the marker's ordered corners.
+    unit_card = np.float32([[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]])
+    transform = cv2.getPerspectiveTransform(np.float32(card), unit_card)
+    centers = np.float32([[(ball["x"], ball["y"]) for ball in outside]])
+    positions = cv2.perspectiveTransform(centers, transform)[0]
+    return [ball for ball, (x, y) in zip(outside, positions) if (x-u)**2 + (y-v)**2 > radius**2]
 
 
 def draw_overlay(
@@ -491,7 +582,8 @@ def main() -> None:
             candidates, white_mask, orange_balls, orange_mask = detect_balls(frame, field_mask, settings)
             card = find_robot_card(frame, detector)
             candidates = outside_card(candidates, card)
-            orange_balls = outside_card(orange_balls, card)
+            orange_balls = outside_card(orange_balls, card,
+                                        orange_robot_detail=pocket_calibration.get("orange_robot_detail"))
             overlay = draw_overlay(frame, candidates, EXPECTED_WHITE_BALLS, measured_fps, orange_balls, card)
 
             height, width = frame.shape[:2]

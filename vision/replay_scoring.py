@@ -6,14 +6,17 @@ from pathlib import Path
 
 import cv2
 
-from pocket_scoring import PocketCounter, find_pockets
+from pocket_scoring import PocketCounter, find_pockets, scoring_detections
 import robobilliards_vision_test_v02 as vision
 
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent / 'tests/auditorium_2026-11-28/vision_config.json'
 
 
-def replay(path):
+def replay(path, field_crop=False, *, settings=None, calibration=None):
+    if settings is None:
+        settings = vision.DEFAULTS
+    orange_robot_detail = calibration.get("orange_robot_detail") if calibration else None
     cap = cv2.VideoCapture(str(path))
     try:
         fps = cap.get(cv2.CAP_PROP_FPS)
@@ -38,19 +41,20 @@ def replay(path):
             if frame_index == 0:
                 field = vision.make_field_mask(frame.shape)
             if not counter.pockets and now >= next_search:
-                counter = PocketCounter(find_pockets(frame, vision.field_points))
+                counter = PocketCounter(find_pockets(frame, vision.field_points, calibration))
                 if counter.pockets:
                     pockets_frame = frame_index
                 next_search = now + 1
 
-            white, _, orange, _ = vision.detect_balls(frame, field, vision.DEFAULTS)
+            if field_crop:
+                white, orange = vision.detect_balls_on_field(frame, field, settings)
+            else:
+                white, _, orange, _ = vision.detect_balls(frame, field, settings)
             card = vision.find_robot_card(frame, detector)
             card_frames += card is not None
-            detections = {
-                team: [(float(ball['x']), float(ball['y']))
-                       for ball in vision.outside_card(balls, card)]
-                for team, balls in [('white', white), ('orange', orange)]
-            }
+            white = vision.outside_card(white, card)
+            orange = vision.outside_card(orange, card, orange_robot_detail=orange_robot_detail)
+            detections = scoring_detections(white, orange)
             for team, pocket in counter.update(detections, now, card):
                 scores[team] += 1
                 goals.append(dict(frame=frame_index, seconds=round(now, 3),
@@ -67,6 +71,7 @@ def replay(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument('--field-crop', action='store_true', help='Detect balls in the calibrated field crop')
     parser.add_argument('videos', nargs='+', type=Path)
     args = parser.parse_args()
     try:
@@ -76,7 +81,8 @@ def main():
             raise ValueError('Калибровка должна содержать четыре угла поля')
         vision.field_points = [(int(x), int(y)) for x, y in points]
         cv2.setNumThreads(3)
-        results = [replay(path) for path in args.videos]
+        settings = vision.configured_detection_settings(config)
+        results = [replay(path, args.field_crop, settings=settings, calibration=config) for path in args.videos]
     except (OSError, ValueError, KeyError, TypeError, cv2.error) as error:
         parser.exit(1, f'{error}\n')
     print(json.dumps(results, ensure_ascii=False, indent=2))

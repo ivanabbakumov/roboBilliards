@@ -7,4 +7,5 @@ captured_videos/
 *.avi
 *.mp4
 *.mov
+*.jsonl
 RoboBilliards_project_context.md
